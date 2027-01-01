@@ -160,6 +160,10 @@ def server_compute(context_bytes, enc_query_serialized, enc_K_serialized, poly_c
     return srv_answer, z_answer
 
 
+def wire_size(payload):
+    return len(zlib.compress(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)))
+
+
 def send_msg(conn, payload):
     data = zlib.compress(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL))
     conn.sendall(str(len(data)).ljust(10).encode())

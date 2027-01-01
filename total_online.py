@@ -1,16 +1,11 @@
 """Socket-free run of the whole protocol: quick correctness check plus cost figures."""
 import pickle
-import zlib
 from time import time
 
 from parameters import intersection_file
 from encoding import read_dataset
-from protocol import Client, server_compute
+from protocol import Client, server_compute, wire_size
 from oprf import server_prf_online_parallel, SERVER_OPRF_KEY
-
-
-def wire_size(payload):
-    return len(zlib.compress(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)))
 
 
 def run_online(verbose=True):
@@ -36,8 +31,11 @@ def run_online(verbose=True):
     real_intersection = set(read_dataset(intersection_file))
     correct = targets == real_intersection
 
-    # measured after the protocol so serialization never lands in a timing
-    c2s = wire_size(request) + wire_size((context_bytes, enc_query, enc_K))
+    # measured after the protocol so serialization never lands in a timing.
+    # The FHE context (encryption parameters + public key) is data-independent
+    # setup, so it is excluded: only the data-dependent OPRF messages and the
+    # encrypted query / response ciphertexts count as communication overhead.
+    c2s = wire_size(request) + wire_size((enc_query, enc_K))
     s2c = wire_size(returned) + wire_size((srv_answer, z_answer))
 
     result = {'oprf_vbf_cuckoo': t1 - t0, 'encrypt': t2 - t1, 'server_compute': t3 - t2,

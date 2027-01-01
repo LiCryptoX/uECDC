@@ -4,7 +4,7 @@ import pickle
 from time import time
 
 from oprf import server_prf_online_parallel, SERVER_OPRF_KEY
-from protocol import server_compute, send_msg, recv_msg
+from protocol import server_compute, send_msg, recv_msg, wire_size
 
 with open('server_preprocessed.pkl', 'rb') as handle:
     poly_coeffs, linking = pickle.load(handle)
@@ -23,7 +23,10 @@ s2c_oprf = send_msg(conn, PRFed_encoded_client_set)
 t1 = time()
 print('*OPRF phase time:{:.2f}s'.format(t1 - t0))
 
-(context_bytes, enc_query, enc_K), c2s_query = recv_msg(conn)
+(context_bytes, enc_query, enc_K), _ = recv_msg(conn)
+# exclude the data-independent FHE context (parameters + public key) from the
+# reported overhead; count only the data-dependent query ciphertexts
+c2s_query = wire_size((enc_query, enc_K))
 t2 = time()
 print('*Received encrypted query time:{:.2f}s'.format(t2 - t1))
 

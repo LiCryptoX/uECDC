@@ -9,8 +9,7 @@ A Python + C implementation of the **uECDC** protocol, which lets two parties
 The client learns exactly those `(item, label)` pairs of its own whose item is
 present on the server **with a different label**, and nothing else. The server
 learns nothing. The protocol is unbalanced: the client's query and the
-client → server communication depend on `J` and `ℓ`, not on `I` (§7 measures
-this).
+client → server communication depend on `J` and `ℓ`, not on `I` .
 
 Only Linux is supported.
 

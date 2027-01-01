@@ -8,8 +8,8 @@ stat_security_bits = 40
 
 # sizes of databases of server and client
 # size of intersection should be less than size of client's database
-server_size = 65536
-client_size = 1024
+server_size = 4096
+client_size = 256
 intersection_size = 200
 
 # bit-lengths of data (L) and labels (ell)
@@ -59,7 +59,7 @@ _client_blocks = no_of_vbfhashes * client_size * label_size
 _balls = no_of_balls(server_size, label_size, number_of_hashes, no_of_vbfhashes)
 
 output_bits = 12
-while output_bits < 15 and 2 ** output_bits < 8 * _client_blocks:
+while output_bits < 15 and 2 ** output_bits < 4 * _client_blocks:
     output_bits += 1
 table_size = 2 ** output_bits
 

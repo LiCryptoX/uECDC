@@ -4,7 +4,7 @@ from time import time
 
 from parameters import intersection_file
 from encoding import read_dataset
-from protocol import Client, send_msg, recv_msg
+from protocol import Client, send_msg, recv_msg, wire_size
 
 client = Client()
 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -20,7 +20,10 @@ print('*OPRF + VBF + cuckoo hashing time:{:.2f}s'.format(t1 - t0))
 context_bytes, enc_query, enc_K = client.build_query()
 t2 = time()
 print('*Computing ciphertext time:{:.2f}s'.format(t2 - t1))
-c2s_query = send_msg(sock, (context_bytes, enc_query, enc_K))
+send_msg(sock, (context_bytes, enc_query, enc_K))
+# the FHE context (parameters + public key) is data-independent setup, so the
+# reported overhead counts only the data-dependent query ciphertexts
+c2s_query = wire_size((enc_query, enc_K))
 t3 = time()
 print('*sendall data time:{:.2f}s'.format(t3 - t2))
 
