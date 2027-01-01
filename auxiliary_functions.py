@@ -1,125 +1,102 @@
-from math import log2
-import numpy as np,hashlib,mmh3,rrokvs
-from parameters import ell, plain_modulus, bin_capacity, alpha,dummy_msg_client,dummy_msg_server,split_hash_seeds,slice_number
-base = 2 ** ell#windowing parameter
-minibin_capacity = int(bin_capacity / alpha)# minibin_capacity = B / alpha
-logB_ell = int(log2(minibin_capacity) / ell) + 1 # <= 2 ** HE.depth = 16  
-t = plain_modulus
+"""Homomorphic helpers (windowing, polynomial coefficients) and the KVL step."""
+import numpy as np
+from parameters import (plain_modulus, alpha, minibin_capacity, base,
+                        logB_ell, dummy_msg_server, slice_number, okvs_size)
+from encoding import split_slices, dummy_slices, slice_value_hash
+import okvs
+
 
 def int2base(n, b):
-    '''
-    :param n: an integer
-    :param b: a base
-    :return: an array of coefficients from the base decomposition of an integer n with coeff[i] being the coeff of b ** i
-    '''
     if n < b:
         return [n]
-    else:
-        return [n % b] + int2base(n // b, b)  
+    return [n % b] + int2base(n // b, b)
 
-# We need len(powers_vec) <= 2 ** HE.depth
+
 def low_depth_multiplication(vector):
-    '''
-    :param: vector: a vector of integers 
-    :return: an integer representing the multiplication of all the integers from vector
-    '''
     L = len(vector)
     if L == 1:
         return vector[0]
     if L == 2:
-        return(vector[0] * vector[1])
-    else:    
-        if (L % 2 == 1):
-            vec = []
-            for i in range(int(L / 2)):
-                vec.append(vector[2 * i] * vector[2 * i + 1])
-            vec.append(vector[L-1])
-            return low_depth_multiplication(vec)
-        else:
-            vec = []
-            for i in range(int(L / 2)):
-                vec.append(vector[2 * i] * vector[2 * i + 1])
-            return low_depth_multiplication(vec)
+        return vector[0] * vector[1]
+    vec = [vector[2 * i] * vector[2 * i + 1] for i in range(L // 2)]
+    if L % 2 == 1:
+        vec.append(vector[L - 1])
+    return low_depth_multiplication(vec)
+
 
 def power_reconstruct(window, exponent):
-    '''
-    :param: window: a matrix of integers as powers of y; in the protocol is the matrix with entries window[i][j] = [y ** i * base ** j]
-    :param: exponent: an integer, will be an exponent <= logB_ell
-    :return: y ** exponent
-    '''
     e_base_coef = int2base(exponent, base)
-    necessary_powers = [] #len(necessary_powers) <= 2 ** HE.depth 
-    j = 0
-    for x in e_base_coef:
+    necessary_powers = []
+    for j, x in enumerate(e_base_coef):
         if x >= 1:
             necessary_powers.append(window[x - 1][j])
-        j = j + 1
     return low_depth_multiplication(necessary_powers)
 
 
 def windowing(y, bound, modulus):
-    '''
-    :param: y: an integer
-    :param bound: an integer
-    :param modulus: a modulus integer
-    :return: a matrix associated to y, where we put y ** (i+1)*base ** j mod modulus in the (i,j) entry, as long as the exponent of y is smaller than some bound
-    '''
-    windowed_y = [[None for j in range(logB_ell)] for i in range(base-1)]
+    windowed_y = [[None for j in range(logB_ell)] for i in range(base - 1)]
     for j in range(logB_ell):
-        for i in range(base-1):
-            if ((i+1) * base ** j - 1 < bound):
-                windowed_y[i][j] = pow(y, (i+1) * base ** j, modulus)
+        for i in range(base - 1):
+            if (i + 1) * base ** j - 1 < bound:
+                windowed_y[i][j] = pow(y, (i + 1) * base ** j, modulus)
     return windowed_y
 
 
-def coeffs_from_roots(roots, modulus):
-    '''
-    :param roots: an array of integers-------
-    :param modulus: an integer
-    :return: coefficients of a polynomial whose roots are roots modulo modulus
-    '''
-    coefficients = np.array(1, dtype=np.int64)
-    for r in roots:
-        coefficients = np.convolve(coefficients, [1, -r]) % modulus
+def coeffs_from_roots_batch(roots, modulus):
+    """Batched coeffs_from_roots. roots: (B, n) -> (B, n+1), highest degree first."""
+    roots = np.asarray(roots, dtype=np.float64)
+    coefficients = np.ones((roots.shape[0], 1), dtype=np.float64)
+    for j in range(roots.shape[1]):
+        nxt = np.zeros((roots.shape[0], coefficients.shape[1] + 1), dtype=np.float64)
+        nxt[:, :-1] = coefficients
+        nxt[:, 1:] -= coefficients * roots[:, j:j + 1]
+        coefficients = okvs._mod(nxt)
     return coefficients
-def split_integers_unique_first_block(arr, slice_num):
-    result = []
-    dummy_num=0
-    for idx, num in enumerate(arr):
-        splits = []
-        # Hash the number with index to ensure uniqueness
-        if(num==dummy_msg_client or num==dummy_msg_server):
-            hash_input = str(num)+str(dummy_num)+ 'some_random_string'
-            dummy_num=dummy_num+1
-            hash_value = int(hashlib.sha256(hash_input.encode('utf-8')).hexdigest(), 16)
-            for i in range(slice_num):
-                split_value = (hash_value >> (i * 16)) &0xFFFF # Extract 16-bit blocks
-                splits.append(split_value)
-        else:
-            for split_hash_seed in split_hash_seeds:
-                hash_value=mmh3.hash(str(num), signed=False,seed=split_hash_seed)
-                splits.append(hash_value)
 
-        result.append(splits)
-    
-    return result
-def cal_polycoeef_pax(bin_list,SH):
+
+def assign_subbins(real_items, bin_index):
+    """Split a bin into N sub-bins of b elements with distinct first slices (Eq. 9-10)."""
+    subbins = [[] for _ in range(alpha)]
+    used_first = [set() for _ in range(alpha)]
+    for value in real_items:
+        slices = split_slices(value)
+        for i in range(alpha):
+            if len(subbins[i]) < minibin_capacity and slices[0] not in used_first[i]:
+                subbins[i].append(slices)
+                used_first[i].add(slices[0])
+                break
+        else:
+            raise RuntimeError('bin %d: cannot separate first slices, increase alpha' % bin_index)
+    for i in range(alpha):
+        for slot in range(len(subbins[i]), minibin_capacity):
+            slices = dummy_slices(dummy_msg_server, bin_index, i, slot, used_first[i])
+            subbins[i].append(slices)
+            used_first[i].add(slices[0])
+    return subbins
+
+
+def cal_polycoeef_pax(bin_list, SH):
+    """Normal polynomials P_{i,j} and slice-linking matrices L_{i,j} of the given bins."""
+    subbins_per_bin = []
+    for bin_index in bin_list:
+        real_items = SH.simple_hashed_data[bin_index][:SH.occurences[bin_index]]
+        subbins_per_bin.append(assign_subbins(real_items, bin_index))
+
     poly_coeffs = []
-    link_slice_matrix=[]
-    for i in bin_list:
-    # we create a list of coefficients of all minibins from concatenating the list of coefficients of each minibin
-        coeffs_from_bin = []
-        for j in range(alpha):
-            allslice_minibin=[]#All slices of all elements in the sub bin
-            OKVS_encoding_list=[]#A slice link matrix for a sub bin
-            minibin_items = [SH.simple_hashed_data[i][minibin_capacity * j + r] for r in range(minibin_capacity)]
-            allslice_minibin=split_integers_unique_first_block(minibin_items,slice_number)
-            slice_matrix=np.column_stack(allslice_minibin)
-            first_slices=slice_matrix[0].tolist()
-            for slice_id in range(1,slice_number):#Traverse the 2nd, 3rd, Sliced number slice
-                link_vec=rrokvs.encode(first_slices,slice_matrix[slice_id].tolist(),len(first_slices))
-                OKVS_encoding_list.append(link_vec)#Link the first slice and slice_id slice of all elements together
-            coeffs_from_bin = coeffs_from_bin +coeffs_from_roots(first_slices, plain_modulus).tolist()#calculate the noemal polynomial of the first slice
-            link_slice_matrix+=OKVS_encoding_list
-        poly_coeffs.append(coeffs_from_bin)
-    return poly_coeffs,link_slice_matrix
+    linking = []
+    step = 4096 // alpha
+    for start in range(0, len(subbins_per_bin), step):
+        chunk = subbins_per_bin[start:start + step]
+        flat = [subbin for subbins in chunk for subbin in subbins]
+        keys = np.array([[slices[0] for slices in subbin] for subbin in flat], dtype=np.int64)
+        values = np.array([[[slice_value_hash(slices[t]) for t in range(1, slice_number)]
+                            for slices in subbin] for subbin in flat], dtype=np.int64)
+        link_batch, failed = okvs.encode_batch(keys, values)
+        for i in np.nonzero(failed)[0]:
+            link_batch[i] = okvs.encode(list(keys[i]), values[i])
+        coeff_batch = coeffs_from_roots_batch(keys, plain_modulus)
+        width = alpha * (minibin_capacity + 1)
+        poly_coeffs += coeff_batch.reshape(len(chunk), width).astype(np.int64).tolist()
+        linking += list(link_batch.reshape(len(chunk), alpha, okvs_size,
+                                           slice_number - 1).astype(np.uint32))
+    return poly_coeffs, linking

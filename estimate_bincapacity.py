@@ -1,31 +1,29 @@
-from math import log2
-from math import comb
+"""Union-bound estimate of the bin capacity B needed by the two-dimensional table.
 
-no_of_hashes = 3 
-no_of_vbfhashes = 2 
-m = 2 ** 12 #no of bins
-server_size = 2**18
-label_size=10
-d = no_of_vbfhashes*no_of_hashes * server_size*label_size
-security_bits = 40 #lambda
+Pr[any bin receives more than B balls] <= 2^-stat_security_bits, for
+d = (VBF blocks) * (hash functions) * (NETvI prefixes) * (server items) balls
+thrown into m bins.
+"""
+from math import log2, comb
+from parameters import (table_size, server_size, label_size, number_of_hashes,
+                        stat_security_bits, bin_capacity, alpha)
 
-md_1 = m ** (d-1)
+no_of_vbfhashes = 2
+m = table_size
+d = no_of_vbfhashes * number_of_hashes * server_size * label_size
 
-s = 0
-S = m ** d
-i = 0
-power_of_m_1 = (m-1) ** d
-TV = True
+remaining = m ** d
+power = (m - 1) ** d
+capacity = 0
+while True:
+    remaining -= comb(d, capacity) * power
+    if int(log2(m ** (d - 1)) - log2(remaining)) >= stat_security_bits:
+        break
+    capacity += 1
+    power //= (m - 1)
 
-while TV == True:
-	print(i)
-	current_term = comb(d,i) * power_of_m_1
-	s = s + current_term	
-	S = S - current_term
-	if int(log2(md_1) - log2(S)) >= security_bits:
-		TV = False 
-	i = i + 1
-	power_of_m_1 = power_of_m_1 // (m-1)
-
-print('--------------------')
-print('bin_capacity = {}'.format(i-1))
+print('m = {}, balls = {}'.format(m, d))
+print('bin_capacity = {} (current setting: {})'.format(capacity, bin_capacity))
+print('sub-bin capacity b = B/N = {} with N = {}'.format(bin_capacity // alpha, alpha))
+if bin_capacity < capacity:
+    print('WARNING: current bin_capacity is below the 2^-{} bound'.format(stat_security_bits))

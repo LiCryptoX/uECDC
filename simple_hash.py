@@ -1,51 +1,34 @@
-import math
-import mmh3
+"""Two-dimensional hash table T of the DCS (Hash-based Bin Insertion).
 
-#parameters
-from parameters import output_bits, number_of_hashes, bin_capacity
-log_no_hashes = int(math.log(number_of_hashes) / math.log(2)) + 1
+Permutation-based hashing: only the high 46-log2(m) bits of a block are stored,
+the low log2(m) bits are XORed into the bin index (Eq. 9).
+"""
+import mmh3
+from parameters import output_bits, bin_capacity
+
 mask_of_power_of_2 = 2 ** output_bits - 1
 
 
-def left_and_index(item, index):
-    '''
-    :param item: an integer
-    :param index: a log_no_hashes bits integer
-    :return: an integer represented as item_left || index
-    '''
-
-    return ((item >> (output_bits)) << (log_no_hashes)) + index
-
-#The hash family used for simple hashing relies on the Murmur hash family (mmh3)
-
 def location(seed, item):
-    '''
-    :param seed: a seed of a Murmur hash function
-    :param item: an integer
-    :return: Murmur_hash(item_left) xor item_right, where item = item_left || item_right
-    '''
-
     item_left = item >> output_bits
     item_right = item & mask_of_power_of_2
     hash_item_left = mmh3.hash(str(item_left), seed, signed=False) >> (32 - output_bits)
-    return hash_item_left ^ item_right #按位异或
+    return hash_item_left ^ item_right
+
 
 class Simple_hash():
 
     def __init__(self, cuckoo_hash_seed):
         self.no_bins = 2 ** output_bits
         self.simple_hashed_data = [[None for j in range(bin_capacity)] for i in range(self.no_bins)]
-        self.occurences = [0 for i in range(self.no_bins)]#存储每个桶中放了多少元素
-        self.FAIL = 0
-        self.cuckoo_hash_seed = cuckoo_hash_seed
+        self.occurences = [0 for i in range(self.no_bins)]
         self.bin_capacity = bin_capacity
+        self.cuckoo_hash_seed = cuckoo_hash_seed
 
-    #  insert item using hash i on position given by location
     def insert(self, item, i):
         loc = location(self.cuckoo_hash_seed[i], item)
-        if (self.occurences[loc] < self.bin_capacity):
-            self.simple_hashed_data[loc][self.occurences[loc]] = left_and_index(item, i)
-            self.occurences[loc] += 1
-        else:
-            self.FAIL = 1
-            print('Simple hashing aborted')
+        if self.occurences[loc] >= self.bin_capacity:
+            raise RuntimeError('bin %d overflows B=%d: increase bin_capacity or output_bits'
+                               % (loc, self.bin_capacity))
+        self.simple_hashed_data[loc][self.occurences[loc]] = item >> output_bits
+        self.occurences[loc] += 1
