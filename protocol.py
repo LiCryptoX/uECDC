@@ -117,14 +117,21 @@ class Client():
 
 
 def server_compute(context_bytes, enc_query_serialized, enc_K_serialized, poly_coeffs, linking):
-    """Homomorphic evaluation of the normal polynomials and of OKVS.Decode."""
+    """Homomorphic evaluation of the normal polynomials and of OKVS.Decode.
+
+    poly_coeffs is (alpha*(b+1), m) and linking is (alpha, s-1, R, m), both
+    contiguous, so each row is one plaintext. Operates on the C++ tensors
+    directly: BFVVector.mul(list) routes the plaintext through PlainTensor,
+    which converts list -> ndarray -> list -> C++ vector, and that marshalling
+    costs more than the BFV multiplication itself.
+    """
     context = ts.context_from(context_bytes)
     received = [[None for j in range(logB_ell)] for i in range(base - 1)]
     all_powers = [None for i in range(minibin_capacity)]
     for i in range(base - 1):
         for j in range(logB_ell):
             if (i + 1) * base ** j - 1 < minibin_capacity:
-                power = ts.bfv_vector_from(context, enc_query_serialized[i][j])
+                power = ts.bfv_vector_from(context, enc_query_serialized[i][j]).data
                 received[i][j] = power
                 all_powers[(i + 1) * base ** j - 1] = power
     for k in range(minibin_capacity):
@@ -132,27 +139,24 @@ def server_compute(context_bytes, enc_query_serialized, enc_K_serialized, poly_c
             all_powers[k] = power_reconstruct(received, k + 1)
     all_powers = all_powers[::-1]
 
-    transposed = np.transpose(poly_coeffs).tolist()
+    coefficients = poly_coeffs.tolist()
     srv_answer = []
     for i in range(alpha):
-        dot_product = all_powers[0]
+        accumulator = all_powers[0].copy()
         for j in range(1, minibin_capacity):
-            dot_product = dot_product + transposed[(minibin_capacity + 1) * i + j] * all_powers[j]
-        dot_product = dot_product + transposed[(minibin_capacity + 1) * i + minibin_capacity]
-        srv_answer.append(dot_product.serialize())
+            accumulator.add_(all_powers[j].mul_plain(coefficients[(minibin_capacity + 1) * i + j]))
+        accumulator.add_plain_(coefficients[(minibin_capacity + 1) * i + minibin_capacity])
+        srv_answer.append(ts.BFVVector(data=accumulator).serialize())
 
-    enc_K = [ts.bfv_vector_from(context, data) for data in enc_K_serialized]
+    enc_K = [ts.bfv_vector_from(context, data).data for data in enc_K_serialized]
     z_answer = []
     for i in range(alpha):
         for t in range(slice_number - 1):
             accumulator = None
-            for p in range(okvs_size):
-                column = linking[:, i, p, t]
-                if not column.any():
-                    continue
-                term = enc_K[p] * column.tolist()
-                accumulator = term if accumulator is None else accumulator + term
-            z_answer.append(accumulator.serialize())
+            for p, column in enumerate(linking[i, t]):
+                term = enc_K[p].mul_plain(column.tolist())
+                accumulator = term if accumulator is None else accumulator.add_(term)
+            z_answer.append(ts.BFVVector(data=accumulator).serialize())
     return srv_answer, z_answer
 
 

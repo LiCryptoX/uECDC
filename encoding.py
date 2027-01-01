@@ -17,13 +17,14 @@ SLICE_TOTAL_BITS = slice_bits * slice_number
 
 def read_dataset(path):
     records = []
+    item_bound, label_bound = 2 ** item_size, 2 ** label_size
     with open(path) as handle:
         for line in handle:
             line = line.strip()
             if line:
                 item, label = line.split(',')
                 item, label = int(item), int(label)
-                if not (0 <= label < 2 ** label_size and 0 <= item < 2 ** item_size):
+                if not (0 <= label < label_bound and 0 <= item < item_bound):
                     raise ValueError('%s: entry (%d,%d) does not fit item_size=%d / label_size=%d'
                                      % (path, item, label, item_size, label_size))
                 records.append((item, label))

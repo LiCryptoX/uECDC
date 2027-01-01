@@ -3,8 +3,8 @@
 row(k) = H5(k) || H6(k) is a binary vector: H5 gives `okvs_weight` positions in
 the sparse part, H6 gives the dense bits. Decode(S, k) = row(k) . S mod t, which
 is exactly what the DCS evaluates homomorphically with BFV.Add / Multiply-Plain
-(Eq. 14). The C++ rrokvs binding cannot be used here: its Baxos is linear over
-GF(2^128), so its decode is a XOR, not a Z_t inner product.
+(Eq. 14). The authors' C++ rrokvs binding cannot be used here: its Baxos is linear
+over GF(2^128), so its decode is a XOR, not a Z_t inner product.
 
 Encode solves M . L = V by Gauss elimination over Z_t and fills the free columns
 uniformly at random, so the encoding is uniform over Z_t^r for random values
@@ -13,6 +13,7 @@ uniformly at random, so the encoding is uniform over Z_t^r for random values
 import numpy as np
 import mmh3
 from functools import lru_cache
+from math import ceil, log2
 from parameters import (plain_modulus, okvs_weight, okvs_sparse_bits, okvs_dense_bits,
                         okvs_size, okvs_sparse_seeds, okvs_dense_seed, slice_bits)
 
@@ -173,6 +174,11 @@ def encode_batch(keys, values):
     free, so their random contribution moves to the right-hand side and the
     elimination only carries the dense columns. Pivots are chosen per sub-bin by
     Gauss-Jordan with row swaps; finished sub-bins drop out of the active set.
+
+    Only the first Dp dense columns are eligible as pivots. The solution space
+    has dimension r-n whichever columns are designated free, so the encoding
+    stays uniform, but the elimination carries Dp+k instead of D+k columns per
+    row -- and it is memory traffic, not arithmetic, that bounds this loop.
     """
     keys = np.asarray(keys)
     values = np.asarray(values, dtype=np.float64)
@@ -181,17 +187,21 @@ def encode_batch(keys, values):
     R = okvs_size
     S = okvs_sparse_bits
     D = R - S
+    # dominant rank failure is two identical rows, of probability C(n,2)*2^-Dp;
+    # this keeps it near 2^-11, where the scalar fallback costs under 2% extra
+    Dp = min(D, ceil(log2(n * (n + 1) / 2 * 2048)))
     rows = row_table()[keys]
     linking = np.random.randint(0, t, (B, R, width)).astype(np.float64)
-    rhs = _mod(values - np.matmul(rows[:, :, :S], linking[:, :S, :]))
-    aug = np.concatenate([rows[:, :, S:], rhs], axis=2)
+    rhs = _mod(values - np.matmul(rows[:, :, :S], linking[:, :S, :])
+               - np.matmul(rows[:, :, S + Dp:], linking[:, S + Dp:, :]))
+    aug = np.concatenate([rows[:, :, S:S + Dp], rhs], axis=2)
 
     rank = np.zeros(B, dtype=np.int64)
     pivots = np.full((B, n), -1, dtype=np.int64)
     active = np.arange(B)
     ridx = np.arange(n)[None, :]
-    scratch = np.empty((B, n, D + width))
-    for col in range(D):
+    scratch = np.empty((B, n, Dp + width))
+    for col in range(Dp):
         if active.size == 0:
             break
         cand = (aug[active, :, col] != 0) & (ridx >= rank[active, None])
@@ -215,12 +225,12 @@ def encode_batch(keys, values):
         active = active[rank[active] < n]
 
     bidx = np.arange(B)[:, None]
-    dense = linking[:, S:, :]
+    dense = linking[:, S:S + Dp, :]
     # aug's pivot columns are the identity, so the full dot product already
     # contains the random pivot entry; adding it back cancels it out.
-    full = np.matmul(aug[:, :, :D], dense)
+    full = np.matmul(aug[:, :, :Dp], dense)
     old = dense[bidx, pivots, :]
-    dense[bidx, pivots, :] = _mod(aug[:, :, D:] - full + old)
+    dense[bidx, pivots, :] = _mod(aug[:, :, Dp:] - full + old)
     return linking, rank != n
 
 

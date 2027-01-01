@@ -75,19 +75,28 @@ def assign_subbins(real_items, bin_index):
     return subbins
 
 
-def cal_polycoeef_pax(bin_list, SH):
-    """Normal polynomials P_{i,j} and slice-linking matrices L_{i,j} of the given bins."""
-    subbins_per_bin = []
-    for bin_index in bin_list:
-        real_items = SH.simple_hashed_data[bin_index][:SH.occurences[bin_index]]
-        subbins_per_bin.append(assign_subbins(real_items, bin_index))
+_SH = None
 
-    poly_coeffs = []
-    linking = []
-    step = 4096 // alpha
-    for start in range(0, len(subbins_per_bin), step):
-        chunk = subbins_per_bin[start:start + step]
-        flat = [subbin for subbins in chunk for subbin in subbins]
+
+def cal_polycoeef_pax(bin_list):
+    """Normal polynomials P_{i,j} and slice-linking matrices L_{i,j} of the given bins.
+
+    The table is read from _SH, which the parent sets before forking: pickling
+    it into every task would copy hundreds of MB at the larger configurations.
+    Sub-bins are built one chunk at a time and written straight into the
+    preallocated result, so a worker never holds its output twice.
+    """
+    SH = _SH
+    bins = len(bin_list)
+    coeff_out = np.empty((bins, alpha * (minibin_capacity + 1)), dtype=np.int64)
+    link_out = np.empty((bins, alpha, okvs_size, slice_number - 1), dtype=np.uint32)
+    step = max(1, 4096 // alpha)
+    for start in range(0, bins, step):
+        chunk = bin_list[start:start + step]
+        flat = []
+        for bin_index in chunk:
+            real_items = SH.bin_items(bin_index)
+            flat.extend(assign_subbins(real_items, bin_index))
         keys = np.array([[slices[0] for slices in subbin] for subbin in flat], dtype=np.int64)
         values = np.array([[[slice_value_hash(slices[t]) for t in range(1, slice_number)]
                             for slices in subbin] for subbin in flat], dtype=np.int64)
@@ -95,8 +104,7 @@ def cal_polycoeef_pax(bin_list, SH):
         for i in np.nonzero(failed)[0]:
             link_batch[i] = okvs.encode(list(keys[i]), values[i])
         coeff_batch = coeffs_from_roots_batch(keys, plain_modulus)
-        width = alpha * (minibin_capacity + 1)
-        poly_coeffs += coeff_batch.reshape(len(chunk), width).astype(np.int64).tolist()
-        linking += list(link_batch.reshape(len(chunk), alpha, okvs_size,
-                                           slice_number - 1).astype(np.uint32))
-    return poly_coeffs, linking
+        stop = start + len(chunk)
+        coeff_out[start:stop] = coeff_batch.reshape(len(chunk), alpha * (minibin_capacity + 1))
+        link_out[start:stop] = link_batch.reshape(len(chunk), alpha, okvs_size, slice_number - 1)
+    return coeff_out, link_out

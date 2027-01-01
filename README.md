@@ -1,49 +1,51 @@
-We implemented in Python and c++ a **unbalanced Efficient Collaborative Data Cleaning (uECDC)** protocol, a functionality that allows two parties to *filter out badly classified,misclassified data* . In our setup, these parties are:
-​
-* a *server* having a large database
-* a *client* who would like to *privately* query the database.
-​
-## How to run
-Our implemention is based on [PSI](https://github.com/bit-ml/Private-Set-Intersection); the OKVS
-follows Fig. "Oblivious key-value stores" of the paper and is implemented in Python.
-This project only supports Linux systems.<br>
- Below is a demonstration of how to run this project on Ubuntu systems.
-### 1. Install Python library
+# uECDC — unbalanced Efficient Collaborative Data Cleaning
+
+A Python + C implementation of the **uECDC** protocol, which lets two parties
+*filter out misclassified data* without revealing their inputs:
+
+* a **server** (DCS) holding a large labelled database `X`, `|X| = I`;
+* a **client** (SDO) holding a small labelled database `Y`, `|Y| = J`, `J ≪ I`.
+
+The client learns exactly those `(item, label)` pairs of its own whose item is
+present on the server **with a different label**, and nothing else. The server
+learns nothing. The protocol is unbalanced: the client's query and the
+client → server communication depend on `J` and `ℓ`, not on `I` (§7 measures
+this).
+
+Only Linux is supported.
+
+---
+
+## 1. Install
+
 ```shell
-pip install -r requirements.txt
+pip install -r requirements.txt          # fastecdsa, gmpy2, numpy, tenseal, mmh3
+gcc -O2 -shared -fPIC -o p192.so p192.c  # P-192 scalar multiplication kernel
 ```
-### 2. OKVS
-The OKVS  is implemented in `okvs.py` over Z_t, so that
-`Decode` is the inner product `row(k) . L mod t` evaluated homomorphically with BFV.Add and
-BFV.Multiply-Plain. The C++ `rrokvs` binding (Baxos over GF(2^128)) is no longer used: its
-decode is a XOR, which does not match the homomorphic decoding of the paper.
-### 3. Run Project
+
+## 2. Quick start (no sockets)
+
+```shell
+python3 set_gen.py          # writes server_set.csv / client_set.csv / intersection.csv
+python3 server_offline.py   # DCS preparation, writes server_preprocessed.pkl
+python3 total_online.py     # whole online phase in one process, prints costs
+```
+
+`total_online.py` runs both parties in one process and is the fastest way to
+check correctness and read off the cost figures. It prints
+`Intersection recovered correctly: True` when the recovered set equals
+`intersection.csv` exactly.
+
+## 3. Socket version
+
 ```shell
 python3 set_gen.py
 python3 server_offline.py
-python3 server_online.py
+python3 server_online.py    # start first, listens for the client
 python3 client_online.py
 ```
-#### 3.1 Concisely Run Project
-```shell
-python3 set_gen.py
-python3 server_offline.py
-python3 total_online.py
-```
-`set_gen.py` writes `server_set.csv` / `client_set.csv` / `intersection.csv`; set
-`dataset = 'random'` in `parameters.py` to use them, or `dataset = 'diabetes'` / `'mnist'`
-for the files under `datasets/`. `server_online.py` must be started before `client_online.py`.
-### 4.Example of running results
-Here is a screenshot showing the running results of the project.
-<br>
-![](/picture/server_offline.png "server_offline")
-<br>
-![](/picture/server_online.png "server_online")
-<br>
-![](/picture/client_online.png "client_online")
-### 5.Performing data cleaning on publicly available machine learning datasets
-We will convert the open-source dataset files into a format that we can use through trans_machinelearning_dataset.py file. The metadata set files are too large to upload to the repository. If needed, please download the original data files from the link
-<br>
-1.[MNIST](https://www.kaggle.com/datasets/oddrationale/mnist-in-csv)
-<br>
-2.[diabetes-clinical-dataset](https://www.kaggle.com/datasets/ziya07/diabetes-clinical-dataset100k-rows)
+
+## 4. Public machine-learning datasets
+
+1. [MNIST](https://www.kaggle.com/datasets/oddrationale/mnist-in-csv)
+2. [diabetes-clinical-dataset](https://www.kaggle.com/datasets/ziya07/diabetes-clinical-dataset100k-rows)

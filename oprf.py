@@ -114,7 +114,7 @@ def _parallel(function, items, key):
     remainder = len(items) % number_of_processes
     if remainder:
         chunks.append(items[number_of_processes * division:])
-    chunks = [chunk for chunk in chunks if chunk]
+    chunks = [chunk for chunk in chunks if len(chunk)]
     with Pool(number_of_processes) as pool:
         outputs = pool.map(function, [(key, chunk) for chunk in chunks])
     return [value for output in outputs for value in output]
